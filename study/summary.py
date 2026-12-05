@@ -26,6 +26,7 @@ def rows(study_dir: Path) -> list[dict]:
                 continue
             out.append({"participant": rec["participant"], "session": rec["session"],
                         "position": t["position"], "condition": t["condition"], "seed": t["seed"],
+                        "trial_s": rec.get("trial_s"),
                         "score": t["score"], "crashes": t["crashes"],
                         **{k: t["tlx"][k] for k, *_ in TLX_SCALES}, "raw_tlx": t["tlx"]["raw_tlx"]})
     return out

@@ -4,7 +4,9 @@ The simulated player sees each obstacle row once it is ``react_s`` seconds
 away and decides what to do (change lanes, jump, roll). Every intended action
 then goes through a simulated classifier that:
   * delivers it ``latency_ms`` later,
-  * swaps it for a random wrong action with probability ``1 - accuracy``,
+  * drops it entirely with probability ``miss_rate`` (the gesture was never
+    recognised),
+  * otherwise swaps it for a random wrong action with probability ``1 - accuracy``,
   * also fires spurious actions at ``fa_per_min`` (false activations).
 
 Sweeping these knobs (see sweep.py) estimates how classifier operating points
@@ -40,6 +42,7 @@ class AutopilotConfig:
     accuracy: float = 1.0
     fa_per_min: float = 0.0
     react_s: float = 1.0
+    miss_rate: float = 0.0
     seed: int = 0
 
     def to_dict(self) -> dict:
@@ -86,6 +89,9 @@ class Autopilot:
         return f + max(1, round(gap_s * self.w.cfg.fps))
 
     def _emit(self, action: EventType, intended_frame: int) -> None:
+        # Only draw when misses are enabled, so miss_rate=0 runs are unchanged.
+        if self.cfg.miss_rate > 0 and self.rng.random() < self.cfg.miss_rate:
+            return
         emitted = action
         if self.rng.random() > self.cfg.accuracy:
             emitted = self.rng.choice([a for a in _ALL if a is not action])

@@ -104,6 +104,19 @@ about 1.2 crashes/min. Going from 0 to 5 false activations per minute costs
 under 1. Early commits that trade a few points of accuracy for latency are only
 worth it while latency is near or above the cliff.
 
-**Still to measure:** `capture->displayed` with the real webcam pipeline
-(`integration/threshold_bridge.py` with the game in `--input gesture`), and the
-slow-motion camera check above.
+Missed gestures cost about as much as wrong ones (`--miss-rates`, 200 ms,
+100% accuracy among fired events, 10 seeds):
+
+| Miss rate | 0 | 0.05 | 0.10 | 0.20 |
+|---|---|---|---|---|
+| Crashes / min | 0.00 | 1.10 | 2.65 | 5.05 |
+
+So a commit policy that waits too long and misses gestures is penalised as
+much as one that guesses wrong. `integration/stream_eval.py --simulate`
+plays every offline operating point (latency, precision, miss rate, FA/min)
+through this simulation.
+
+**Still to measure:** `capture->displayed` with the real webcam pipeline,
+for both `integration/threshold_bridge.py` and `integration/model_bridge.py`
+(game in `--input gesture`; then `python -m game.latency_report <logs>
+--csv results/latency.csv`), and the slow-motion camera check above.

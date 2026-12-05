@@ -44,3 +44,39 @@ logs/study/P07/<timestamp>_P07_<input>_seed101.jsonl   full game log per run (co
 python -m study.summary                      # mean crashes / score / TLX by condition x session
 python -m study.summary --csv results/study.csv
 ```
+
+## Analysis
+
+```bash
+python -m study.summary                       # quick table: condition x session
+python -m study.analyze --out results/study   # paired comparisons, markdown tables for the report
+python -m study.analyze --session 1           # one session only
+python -m analysis.figures study results/study/analysis.json
+```
+
+`study.analyze` averages each participant's sessions per condition, then
+reports for each pair of conditions (gesture − keyboard, constrained −
+gesture, constrained − keyboard) the mean and median per-participant
+difference in crashes/min, distance and raw TLX, a bootstrap 95% CI, Cohen's
+d_z, and a Wilcoxon signed-rank p when n ≥ 6. It also reports crashes/min by
+position within the session, a check that counterbalancing was needed, and
+by session when there is more than one.
+
+## Revised plan for the final two weeks (Dec 2026)
+
+One session per participant (not three), at least 6 participants (P01-P06:
+one full counterbalancing block). About 20 minutes each: consent, 3 × (30 s
+practice + 120 s trial + TLX). Report the dropped learning-curve sessions as
+a limitation.
+
+### Checklist for each session
+
+1. `git pull`; `python -m pytest -q` passes.
+2. Good, even lighting: the camera drops to 15 fps in dim light. Hand fully in frame.
+3. Terminal 1: `python -m integration.model_bridge --checkpoint checkpoints/lstm_final.pt --tau <chosen>`.
+   Confirm the preview shows landmarks and the processed fps matches the checkpoint's fps.
+4. Have the participant try 4-5 swipes each way in the preview before starting.
+5. Terminal 2: `python -m study.run --participant P0N --session 1` (consent prompt
+   first). For keyboard conditions the bridge can keep running; the game ignores it.
+6. If a run ends early: `python -m study.run --participant P0N --session 1 --resume`.
+7. Afterwards, back up `logs/study/P0N/`. Logs are gitignored; copy them to the shared Drive.

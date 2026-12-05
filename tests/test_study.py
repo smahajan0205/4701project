@@ -120,3 +120,52 @@ def test_threshold_ignores_small_and_diagonal_motion():
     assert detect(swipe(0.05, 0), thresh=1.2) is None      # 0.5 hand-lengths
     assert detect(swipe(0.2, 0.2), thresh=1.2) is None     # ambiguous diagonal
     assert detect(swipe(0.2, 0, n=2), thresh=1.2) is None  # too few frames
+
+
+# ------------------------------------------------------------------ analysis
+
+
+def fake_session(study_dir, participant, session, crashes, tlx=50, trial_s=120.0):
+    """crashes: {condition: crash count}; writes a completed session record."""
+    out = study_dir / participant
+    out.mkdir(parents=True, exist_ok=True)
+    order = protocol.order_for(participant)
+    trials = [{"position": i + 1, "condition": c, "seed": 101, "end_reason": "time",
+               "score": 1000 - 50 * crashes[c], "crashes": crashes[c],
+               "tlx": {**{k: tlx for k, *_ in protocol.TLX_SCALES}, "raw_tlx": tlx}}
+              for i, c in enumerate(order)]
+    (out / f"session{session}.json").write_text(json.dumps(
+        {"participant": participant, "session": session, "order": list(order),
+         "trial_s": trial_s, "trials": trials}))
+
+
+def test_analysis_paired_differences(tmp_path):
+    from study.analyze import load, report
+
+    # gesture costs each participant exactly 2 more crashes per 120 s (= 1 crash/min)
+    for n in range(1, 7):
+        fake_session(tmp_path, f"P{n:02d}", 1, {"keyboard": n, "gesture": n + 2,
+                                               "gesture_constrained": n + 4})
+    data = load(tmp_path)
+    assert len(data) == 18 and data[0]["crashes_per_min"] == data[0]["crashes"] / 2
+    res = report(data)
+    g_vs_k = next(c for c in res["comparisons"] if c["a"] == "gesture" and c["b"] == "keyboard"
+                  and c["outcome"] == "crashes_per_min")
+    assert g_vs_k["n"] == 6 and g_vs_k["mean_diff"] == pytest.approx(1.0)
+    assert g_vs_k["ci95"] == pytest.approx((1.0, 1.0))
+    assert g_vs_k["wilcoxon_p"] == pytest.approx(0.03125)  # all six positive: 2/2^6
+    assert {r["condition"]: r["n"] for r in res["conditions"]} == {c: 6 for c in protocol.CONDITIONS}
+
+
+def test_analysis_session_filter_and_small_n(tmp_path):
+    from study.analyze import load, report
+
+    fake_session(tmp_path, "P01", 1, {"keyboard": 0, "gesture": 4, "gesture_constrained": 6})
+    fake_session(tmp_path, "P01", 2, {"keyboard": 0, "gesture": 2, "gesture_constrained": 2})
+    assert len(load(tmp_path, [2])) == 3
+    res = report(load(tmp_path))
+    c = next(c for c in res["comparisons"] if c["a"] == "gesture" and c["b"] == "keyboard"
+             and c["outcome"] == "crashes_per_min")
+    assert c["n"] == 1 and c["mean_diff"] == pytest.approx(1.5)  # mean of 2.0 and 1.0
+    assert c["wilcoxon_p"] is None and c["ci95"] is None
+    assert set(res["by_session"]) == {"1", "2"}

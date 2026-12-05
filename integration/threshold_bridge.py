@@ -20,36 +20,12 @@ macOS: the first run asks for camera permission for your terminal / VS Code.
 from __future__ import annotations
 
 import argparse
-import math
-from collections import deque
 
 import cv2
-import numpy as np
 
 from common.events import DEFAULT_PORT, EventSender, EventType, now
+from integration.detectors import PALM, Frame, ThresholdDetector, detect  # noqa: F401 (re-exported)
 from perception.landmarks import create_hand_tracker, extract_landmarks
-
-PALM = (0, 5, 9, 13, 17)  # wrist + finger bases: a stable palm center
-
-
-def detect(track: deque, thresh: float) -> tuple[EventType, float] | None:
-    """track holds (t, x, y, hand_len) in mirrored image coords (x right, y down)."""
-    if len(track) < 3:
-        return None
-    _, x0, y0, _ = track[0]
-    _, x1, y1, _ = track[-1]
-    scale = sum(h for *_, h in track) / len(track)
-    dx, dy = (x1 - x0) / scale, (y1 - y0) / scale
-    mag = math.hypot(dx, dy)
-    if mag < thresh:
-        return None
-    if abs(dx) > 1.5 * abs(dy):
-        kind = EventType.RIGHT if dx > 0 else EventType.LEFT
-    elif abs(dy) > 1.5 * abs(dx):
-        kind = EventType.ROLL if dy > 0 else EventType.JUMP
-    else:
-        return None  # diagonal: ambiguous, don't fire
-    return kind, min(1.0, mag / (2 * thresh))
 
 
 def main(argv=None):
@@ -68,9 +44,8 @@ def main(argv=None):
         raise SystemExit("could not open camera (check camera permission for your terminal)")
     sender = EventSender(port=a.port, source="velocity_threshold")
     tracker = create_hand_tracker()
-    track: deque = deque()
+    detector = ThresholdDetector(thresh=a.thresh, window_s=a.window, cooldown_s=a.cooldown)
     last_ts = -1  # the tracker needs strictly increasing timestamps (ms)
-    cooldown_until = 0.0
     last = None
     print(f"sending to 127.0.0.1:{a.port}; press q in the preview window (or Ctrl-C) to quit")
     try:
@@ -84,25 +59,15 @@ def main(argv=None):
             lm = extract_landmarks(tracker, cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), last_ts)
             t_landmarks = now()
 
-            if lm is not None:
-                cx, cy = lm[list(PALM), :2].mean(axis=0)
-                hand_len = float(np.hypot(*(lm[9, :2] - lm[0, :2]))) or 1e-3
-                track.append((t_capture, float(cx), float(cy), hand_len))
-            else:
-                track.clear()
-            while track and t_capture - track[0][0] > a.window:
-                track.popleft()
-
-            hit = detect(track, a.thresh) if t_capture >= cooldown_until else None
+            hit = detector.step(t_capture, None if lm is None else Frame.from_raw(t_capture, lm))
             t_inference = now()
             if hit:
-                kind, conf = hit
-                sender.send(kind, conf, t_capture=t_capture,
+                kind = EventType(hit.label)
+                sender.send(kind, hit.confidence, t_capture=t_capture,
                             t_landmarks=t_landmarks, t_inference=t_inference)
-                cooldown_until = t_capture + a.cooldown
-                track.clear()
-                last = (kind.value, conf, t_capture)
-                print(f"{kind.value:5s} conf={conf:.2f}  pipeline {1000 * (now() - t_capture):.0f} ms")
+                last = (kind.value, hit.confidence, t_capture)
+                print(f"{kind.value:5s} conf={hit.confidence:.2f}  "
+                      f"pipeline {1000 * (now() - t_capture):.0f} ms")
 
             if not a.no_preview:
                 if lm is not None:
