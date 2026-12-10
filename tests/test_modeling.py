@@ -211,3 +211,125 @@ def test_accuracy_vs_fraction_keys():
     result = accuracy_vs_fraction(model, records, torch.device("cpu"))
     assert set(result.keys()) == {0.25, 0.5, 0.75, 1.0}
     assert all(0.0 <= v <= 1.0 for v in result.values())
+
+
+# --------------------------------------------- early-classification training / fit
+
+from integration.synthetic import generate  # noqa: E402
+from modeling.dataset import PrefixDataset, gesture_span, prefix_label  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def synth_records(tmp_path_factory):
+    d = tmp_path_factory.mktemp("synth")
+    generate(d, users=2, reps=3, idle_s=20, seed=3)
+    return load_recordings(d)
+
+
+def test_prefix_label_idle_before_onset_and_after_movement():
+    span = (10, 15)
+    assert prefix_label("left", span, 0, 9) == "idle"        # swipe not started
+    assert prefix_label("left", span, 0, 10) == "left"       # from the onset frame on
+    assert prefix_label("left", span, 12, 30) == "left"      # starts mid-movement
+    assert prefix_label("left", span, 16, 30) == "idle"      # only the held end position
+    assert prefix_label("idle", None, 0, 5) == "idle"
+    assert prefix_label("left", span, 0, 11, ambiguous=2) is None   # left out of training
+    assert prefix_label("left", span, 0, 12, ambiguous=2) == "left"
+
+
+def test_gesture_span_found_on_synthetic_swipes(synth_records):
+    for rec in synth_records:
+        span = gesture_span(rec)
+        if rec["label"] == "idle":
+            assert span is None
+        else:
+            assert span is not None and 0 < span[0] <= span[1] < len(rec["landmarks"])
+
+
+def test_prefix_dataset_has_short_prefixes_and_idle_samples(synth_records):
+    ds = PrefixDataset(synth_records, window=20)
+    lengths = {e - s + 1 for _, s, e, _ in ds.items}
+    assert min(lengths) == 4 and 20 in lengths
+    labels = set(ds.labels().tolist())
+    assert labels == set(range(len(GESTURE_CLASSES)))
+    full = PrefixDataset(synth_records, window=20, prefixes=False)
+    assert len(full) < len(ds)
+
+
+def test_prefix_samples_equal_streaming_detector_features(synth_records):
+    # A short prefix must look exactly like ModelDetector's buffer after a reset.
+    from integration.detectors import ModelDetector
+    from integration.stream_eval import record_frames
+
+    ds = PrefixDataset(synth_records, window=20)
+    idx = next(i for i, (_, s, e, _) in enumerate(ds.items) if 4 <= e - s + 1 < 20 and s > 0)
+    r_i, s, e, _ = ds.items[idx]
+    det = ModelDetector(GestureLSTM(), GESTURE_CLASSES, window=20)
+    det.buf.extend(record_frames(synth_records[r_i])[s:e + 1])
+    np.testing.assert_allclose(det.features(), ds.features(idx), atol=1e-6)
+
+
+def test_fit_returns_calibrated_eval_model(synth_records):
+    from modeling.train import fit
+
+    for name in ("lstm", "mlp"):
+        model = fit(synth_records, name, epochs=1)
+        assert not model.training and model.classes == GESTURE_CLASSES
+        assert float(model.temperature) > 0
+        assert model(torch.zeros(2, 20, FEAT_DIM)).shape == (2, 5)
+
+
+def test_fit_without_idle_gives_four_class_model(synth_records):
+    from modeling.train import fit
+
+    model = fit(synth_records, "lstm", epochs=1, include_idle=False)
+    assert model.classes == ["left", "right", "jump", "roll"]
+    assert model(torch.zeros(1, 20, FEAT_DIM)).shape == (1, 4)
+
+
+def test_temperature_survives_checkpoint_and_old_files_still_load(tmp_path, synth_records):
+    from integration.checkpoints import load_checkpoint
+    from modeling.train import fit, save_final
+
+    model = fit(synth_records, "mlp", epochs=1)
+    model.temperature.fill_(2.5)
+    path = save_final(tmp_path / "m.pt", model, "mlp", 20, synth_records)
+    loaded, meta = load_checkpoint(path)
+    assert float(loaded.temperature) == pytest.approx(2.5) and meta["fps"]
+    x = torch.randn(1, 20, FEAT_DIM)
+    torch.testing.assert_close(loaded(x), model(x))
+    old = {k: v for k, v in GestureLSTM().state_dict().items() if k != "temperature"}
+    torch.save(old, tmp_path / "old.pt")
+    assert float(load_checkpoint(tmp_path / "old.pt")[0].temperature) == 1.0
+
+
+def test_calibration_undoes_shrunken_logits():
+    # A model whose logits are 10x too small (under-confident, like the
+    # dropout-heavy MLP) should get a temperature 10x smaller.
+    from modeling.models import _Calibrated
+    from modeling.train import calibrate_temperature
+
+    class LogitsIn(_Calibrated):  # reads its logits straight from the input
+        def __init__(self):
+            super().__init__()
+            self._init_temperature()
+
+        def forward(self, x):
+            return self._scale(x[:, -1, :5])
+
+    g = torch.Generator().manual_seed(0)
+    y = torch.randint(0, 5, (400,), generator=g)
+    logits = 2.0 * torch.nn.functional.one_hot(y, 5) + torch.randn(400, 5, generator=g)
+    data = [(lg.view(1, 5), int(t)) for lg, t in zip(logits, y)]
+    t1 = calibrate_temperature(LogitsIn(), data)
+    t2 = calibrate_temperature(LogitsIn(), [(x * 0.1, t) for x, t in data])
+    assert 0.2 < t1 < 5 and t2 == pytest.approx(t1 / 10, rel=0.02)
+
+
+def test_run_louo_compares_lstm_and_mlp(synth_records):
+    from modeling.evaluate import run_louo
+
+    results = run_louo("", epochs=1, records=synth_records)
+    assert {(r["model"], r["user"]) for r in results} == {
+        (m, u) for m in ("lstm", "mlp") for u in ("synth1", "synth2")}
+    assert all(0 <= r["accuracy"] <= 1 and r["n_windows"] > 0 for r in results)

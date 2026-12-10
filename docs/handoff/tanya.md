@@ -22,7 +22,54 @@ Sohan Madishetty (game, study, connecting the model to the game).
 presentation, ~10-page group report, code zip, and a 1-2 page individual
 report from each person. Evaluation is 30% of the project grade and the course
 explicitly penalises hand-wavy performance claims. Also read the Ed
-announcement "Video presentations instructions" (Nov 29).
+announcement "Video presentations instructions" (Nov 29): the video's link
+(YouTube or Google Drive, set to "Anyone with the link" can view) goes at the
+top of the final report.
+
+## Update 2026-12-10: tasks 1-3 and interfaces A-B are done, real-data runs are left
+
+Sohan's Claude Code session wrote this on Dec 10 (AI-written; count it that
+way in the AI-use section). 128 tests pass; checked on synthetic data only.
+
+- **Early-classification training** (`modeling/dataset.py`): `PrefixDataset`
+  builds samples exactly like the streaming buffer: left-padded prefixes
+  (4, 6, 8, 11, 15 frames, the prefix from the clip start, and the full
+  window) at every 3rd end frame (every 10th in idle recordings). Labels are
+  onset-aware (`prefix_label`): idle before onset (`detect_onset`, same as
+  the evaluation), idle once the buffer starts after the movement ended
+  (90% of peak palm travel, `gesture_span`), the gesture otherwise. This is
+  the "prefix samples" alternative from task 1, not per-timestep loss, so
+  `forward()`, the bridge and stream_eval are unchanged. A test checks that
+  prefix features equal `ModelDetector.features()`. Gesture clips without a
+  detectable onset are skipped, with a warning.
+- **`modeling.train.fit`** (interface A) is used by stream_eval, `main()` and
+  `run_louo`. It trains with class-weighted CE, draws ≤ 20k samples per epoch
+  (bounded time on long idle recordings), then fits **temperature scaling**
+  on 15% held-out recordings. Temperature is a buffer in both models, saved in
+  the state_dict; old files load with T = 1. Options: `prefixes` (default
+  True for the LSTM, False for the MLP, which stream_eval/the bridge only run
+  on full windows), `include_idle=False` (4-class null-class model,
+  `num_classes` added to both models), `ambiguous_frames`.
+- **Checkpoints** (interface B): `python -m modeling.train --data data/pilot
+  --model lstm` → `checkpoints/lstm_final.pt` with model, window, classes,
+  fps, temperature. `--louo-out DIR` instead saves one model per held-out user
+  as `{model}_louo_{user}.pt` for `stream_eval --checkpoints DIR`; that's how
+  to run the ablations: `--no-prefix`, `--no-idle`, `--ambiguous-frames N`.
+- **`modeling.evaluate`**: `run_louo` compares LSTM and MLP. Window labels
+  are onset-aware. Accuracy vs fraction is measured as a fraction of the swipe
+  movement, not of the clip. `--out` writes JSON; `--checkpoint` evaluates
+  a saved model.
+
+On synthetic data (3 users, 8 epochs; development only, not results): the
+prefix-trained LSTM commits ~67 ms after onset with 1.3-6.7 FA/min across tau,
+vs ~200-270 ms and 1.3-24 FA/min when trained on full windows. One held-out
+synthetic user gets wrong early commits. `--ambiguous-frames 2` fixed accuracy
+at tau 0.98 but raised FA/min, so it stays off by default. Decide on real data.
+The MLP's curve is no longer empty (calibrated; commits once its window fills).
+
+**What's left for you:** task 4 on real data once Sanya's recordings land
+(the commands below work as written), the final checkpoint + recommended
+tau/margin for Sohan, and task 5 (writing).
 
 ## Where things stand
 
@@ -155,17 +202,23 @@ playtests Dec 9-10, and the study runs Dec 10-13 with that model.
      It backs the status report's claim that they are needed for direction.
    - Cut unless time remains: per-user calibration, TCN/transformer. Say so in
      the report.
-5. **Writing (drafts by Monday Dec 14).** Your sections: **modeling**
+5. **Writing (drafts by Monday Dec 14).** Sohan has started the group
+   report as a Google Doc (he'll share it). Your sections: **modeling**
    (features, models, early-classification training, commit policy) and
    **offline results** (headline curve, operating points, ablations, confusion
    matrices, per-fold values and ranges). With 3-9 users, report per-fold
    ranges, not significance tests. Figures: `python -m analysis.figures stream
    results/stream_eval/<run>/summary.json`. Then your **individual report**.
+   AI use: Sohan says he checked with the professor and AI help with the
+   writing is allowed for our project. The course still requires disclosing
+   AI use and estimating how much of the code is AI-generated, so tell Sohan
+   roughly what share of your code and text an AI wrote, for the report's
+   AI-use section.
 
 ## Working rules
 
 - `git pull` before starting; `python -m pytest -q` must pass before every
-  push (116 tests currently pass, including stream_eval end-to-end tests that
+  push (128 tests currently pass, including stream_eval end-to-end tests that
   call your `fit` once it exists).
 - Small commits, clear messages. Never commit `.venv/`, `logs/`, `results/`,
   `checkpoints/louo/`, or `data/synthetic/`.

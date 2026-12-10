@@ -21,7 +21,35 @@ presentation, ~10-page group report, code zip, and a 1-2 page individual
 report from each person. The course weights evaluation heavily and penalises
 hand-wavy results, so **real data is now the critical path for the whole
 team.** Also read the Ed announcement "Video presentations instructions"
-(Nov 29).
+(Nov 29): the video's link (YouTube or Google Drive, set to "Anyone with the
+link" can view) goes at the top of the final report.
+
+## Update 2026-12-10: the code tasks are done, recording is what's left
+
+Sohan's Claude Code session wrote the code for tasks 1-3 below on Dec 10
+(AI-written; count it that way in the AI-use section). Tested without a
+camera (128 tests pass). Not yet run on a real webcam.
+
+- `perception/record_gestures.py`: asks for 30 fps at 640x480, `--duration`
+  defaults to 2.0, prints detection rate and achieved fps after every clip
+  and the session median at the end, `--start-rep`, `--gestures left,up`,
+  `--out`, refuses to overwrite unless `--overwrite`, draws a green dot on the
+  wrist when the hand is tracked, and warns if the camera sends black frames.
+  Continuous idle: `--idle-minutes 4` writes `{user}_idle_101.csv`
+  (`--idle-rep` for a second one); Q stops early and keeps what was recorded.
+  Run it as a module from the repo root: `python -m perception.record_gestures --user sanya`.
+- **Likely cause of the empty pilot clips:** the MediaPipe model and code
+  load and run fine, so probably the camera delivered black frames (macOS
+  camera permission not granted to the terminal/IDE, which OpenCV does not
+  report as an error) or the hand was out of frame. The new warning and
+  the live "hand: OK / NOT DETECTED" line show which one it is.
+- `perception/check_recordings.py`: `python -m perception.check_recordings
+  data/pilot` prints the per-file table, the flags from task 3 (plus
+  `small-travel`, `unloadable`), and the dataset table for the report;
+  `--flagged-only`, `--csv`. Exits 1 when anything is flagged.
+
+**What's left for you:** record (task 4), run the QA script, fix/re-record,
+commit the CSVs, delete the two empty pilot CSVs, then tasks 5-6.
 
 ## Where things stand
 
@@ -137,17 +165,23 @@ Sohan runs the user study (6+ participants, one ~20-minute session each; see
 
 ### 6. Writing (drafts by Monday Dec 14)
 
-Your report sections: **data collection** (protocol, participants, consent,
+Sohan has started the group report as a Google Doc (he'll share it). Your
+report sections: **data collection** (protocol, participants, consent,
 dataset table, QA results, fps) and **perception system** (MediaPipe,
 normalization by hand length, why wrist motion is preserved). Report your
 deviations honestly: the planned 12-15 participants vs. what was collected, and
 the late start of collection. Then your **individual report**: contributions,
 lessons learned, and any role in other teams' projects.
 
+AI use: Sohan says he checked with the professor and AI help with the writing
+is allowed for our project. The course still requires disclosing AI use and
+estimating how much of the code is AI-generated, so tell Sohan roughly what
+share of your code and text an AI wrote, for the report's AI-use section.
+
 ## Working rules
 
 - `git pull` before starting; `python -m pytest -q` must pass before every
-  push (116 tests currently pass).
+  push (128 tests currently pass).
 - Small commits, clear messages. Never commit `.venv/`, `logs/`, `results/`,
   `checkpoints/louo/`, or `data/synthetic/`.
 - `python -m integration.synthetic --out data/synthetic` writes fake

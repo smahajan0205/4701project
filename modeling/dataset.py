@@ -140,3 +140,138 @@ class GestureDataset(Dataset):
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, int]:
         feats, label = self._items[idx]
         return torch.tensor(feats, dtype=torch.float32), label
+
+
+# ------------------------------------------------------- early-classification data
+
+MOVE_END_FRAC = 0.9  # the movement has ended once the palm covers 90% of its peak travel
+PREFIX_LENGTHS = (4, 6, 8, 11, 15)
+
+
+def gesture_span(rec: dict) -> tuple[int, int] | None:
+    """(onset, end) frame indices of the swipe in a gesture clip, or None.
+
+    Onset is integration.stream_eval.detect_onset, the same definition the
+    streaming evaluation measures latency from. End is the first frame after
+    onset where the palm has covered MOVE_END_FRAC of its peak distance from
+    the resting position. None for idle records and for clips whose palm
+    never moves (detect_onset returns None).
+    """
+    if rec["label"] == "idle":
+        return None
+    from integration.stream_eval import ONSET_REF_FRAMES, detect_onset, record_frames
+
+    frames = record_frames(rec)
+    t_on = detect_onset(frames)
+    if t_on is None:
+        return None
+    onset = next(i for i, f in enumerate(frames) if f.t >= t_on)
+    palm = np.array([f.palm_xy for f in frames])
+    ref = np.median(palm[:ONSET_REF_FRAMES], axis=0)
+    d = np.linalg.norm(palm - ref, axis=1)
+    peak = d[onset:].max()
+    end = onset + int(np.argmax(d[onset:] >= MOVE_END_FRAC * peak))
+    return onset, end
+
+
+def prefix_label(label: str, span: tuple[int, int] | None, start: int, end: int,
+                 ambiguous: int = 0) -> str | None:
+    """Label of the frames [start, end] (inclusive) of a record, as the streaming
+    detector would see them in its buffer.
+
+    Idle before the swipe has begun (end < onset) and once the buffer starts
+    after the movement has finished (start > movement end: the hand is only
+    holding). Otherwise the gesture: from the onset frame on, so the model is
+    pushed to commit as early as the evidence allows.
+
+    `ambiguous` > 0 returns None (= leave out of training) for buffers that
+    end in the first `ambiguous` frames from onset, where the direction may
+    not be visible yet: a knob trading latency for fewer wrong early commits.
+    """
+    if label == "idle" or span is None:
+        return label
+    onset, move_end = span
+    if end < onset or start > move_end:
+        return "idle"
+    if end < onset + ambiguous:
+        return None
+    return label
+
+
+class PrefixDataset(Dataset):
+    """Training/evaluation samples that look exactly like the streaming buffer.
+
+    The live detector (integration.detectors.ModelDetector) classifies the last
+    <= `window` frames after every frame, starting from 4 frames after each
+    reset (clip start, every commit, every hand gap): features are computed on
+    the frames it has and zero-padded on the left. GestureDataset only gives
+    full windows labelled with the clip label, so the model never sees short
+    prefixes in training and learns that a window of resting hand from a
+    "left" clip is "left". Here each sample is a (record, end frame, length)
+    triple:
+
+      * ends every `stride` frames (`idle_stride` in idle recordings, which
+        are minutes long);
+      * lengths: the full window, the prefix from the start of the record
+        (what the detector sees at clip start), and PREFIX_LENGTHS (what it
+        sees after a commit or hand gap);
+      * labels from prefix_label (idle before onset and after the movement).
+
+    Gesture clips whose onset cannot be found are skipped (`skipped` lists
+    them; perception/check_recordings.py flags them as no-onset).
+    With prefixes=False it reduces to full windows only, still onset-labelled.
+    `ambiguous` drops samples right after onset (see prefix_label).
+    `classes` restricts the samples to those labels (e.g. the 4-class null-class
+    ablation drops every idle sample).
+    """
+
+    def __init__(self, records: list[dict], window: int = 20, stride: int = 3,
+                 idle_stride: int = 10, prefixes: bool = True, min_frames: int = 4,
+                 classes: list[str] = GESTURE_CLASSES, ambiguous: int = 0,
+                 feature_fn=extract_features):
+        self.window = window
+        self.feature_fn = feature_fn
+        self.records = records
+        self.classes = list(classes)
+        cls_idx = {c: i for i, c in enumerate(self.classes)}
+        self.items: list[tuple[int, int, int, int]] = []  # (record, start, end, label)
+        self.skipped: list[str] = []
+        for r_i, rec in enumerate(records):
+            span = gesture_span(rec)
+            if rec["label"] != "idle" and span is None:
+                self.skipped.append(str(rec["path"]))
+                continue
+            T = len(rec["landmarks"])
+            step = idle_stride if rec["label"] == "idle" else stride
+            ends = list(range(min(min_frames, T) - 1, T, step))
+            if T - 1 not in ends:
+                ends.append(T - 1)
+            for e in ends:
+                lengths = {min(window, e + 1)}
+                if prefixes:
+                    lengths |= {L for L in PREFIX_LENGTHS if min_frames <= L <= e + 1
+                                and L < window}
+                for L in sorted(lengths):
+                    s = e - L + 1
+                    lab = prefix_label(rec["label"], span, s, e, ambiguous)
+                    if lab in cls_idx:
+                        self.items.append((r_i, s, e, cls_idx[lab]))
+
+    def labels(self) -> np.ndarray:
+        return np.array([it[3] for it in self.items], dtype=int)
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+    def features(self, idx: int) -> np.ndarray:
+        r_i, s, e, _ = self.items[idx]
+        rec = self.records[r_i]
+        sl = slice(s, e + 1)
+        feats = self.feature_fn(rec["landmarks"][sl], rec["wrist_xy"][sl], rec["hand_scale"][sl])
+        if len(feats) < self.window:
+            pad = np.zeros((self.window - len(feats), feats.shape[1]), dtype=np.float32)
+            feats = np.concatenate([pad, feats], axis=0)
+        return feats
+
+    def __getitem__(self, idx: int) -> tuple[torch.Tensor, int]:
+        return torch.tensor(self.features(idx), dtype=torch.float32), self.items[idx][3]
