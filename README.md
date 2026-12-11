@@ -25,11 +25,12 @@ python3.12 -m venv .venv
 | `integration/detectors.py` | Commit policy and streaming detectors, shared by the live bridges and offline evaluation. |
 | `integration/stream_eval.py` | Offline streaming evaluation: leave-one-user-out, commit latency from gesture onset, FA/min on idle, simulated crashes/min. |
 | `integration/checkpoints.py`, `synthetic.py` | Checkpoint loading (architecture inferred) and synthetic recordings for pipeline tests. |
-| `perception/` | Webcam capture, MediaPipe landmarks, the labeled recording tool (Sanya). |
+| `perception/` | Webcam capture, MediaPipe landmarks, the labeled recording tool and recording QA (Sanya). |
 | `modeling/` | Features, datasets, MLP and LSTM, training, window-level evaluation (Tanya). |
 | `integration/subway_bridge.py` | Events -> Subway Surfers (browser arrow keys or Android `adb` swipes). |
 | `study/` | Study harness: counterbalanced condition order, fixed seeds, practice + timed trials, NASA-TLX, resume, summary table, paired analysis (`study.analyze`). |
 | `analysis/figures.py` | Report figures from the tools' outputs. |
+| `analysis/run_experiments.py` | Every offline experiment in one command: QA, per-fold models and ablations, window-level and streaming evaluation, figures, final model and recommended tau. |
 | `scripts/make_submission.sh` | Code zip for the final submission. |
 | `scroll/` | Scrolling prototype: the same events drive a document viewer with a target-finding task. |
 | `docs/` | [Event interface](docs/event_interface.md), [model integration + offline evaluation](docs/integration.md), [game + logs + latency results](docs/game.md), [running study sessions](docs/study.md). |
@@ -42,6 +43,9 @@ python -m game                                   # keyboard: arrows/WASD, P paus
 python -m game --input gesture                   # terminal 1: wait for classifier events
 python -m integration.threshold_bridge           # terminal 2: webcam velocity baseline
 python -m integration.model_bridge --checkpoint checkpoints/lstm_final.pt   # or: the trained model
+python -m perception.record_gestures --user <id>   # record clips (--idle-minutes 4: continuous idle)
+python -m perception.check_recordings data/pilot   # QA the recordings
+python -m analysis.run_experiments --data data/pilot --pipeline-ms <ms>   # all offline results
 python -m integration.stream_eval --data data/pilot   # offline: accuracy vs commit latency, FA/min
 python -m game.latency_report logs/*.jsonl       # where the milliseconds go
 python -m game.replay logs/<session>.jsonl       # verify a session reproduces exactly

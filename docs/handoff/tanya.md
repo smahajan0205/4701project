@@ -67,6 +67,13 @@ synthetic user gets wrong early commits. `--ambiguous-frames 2` fixed accuracy
 at tau 0.98 but raised FA/min, so it stays off by default. Decide on real data.
 The MLP's curve is no longer empty (calibrated; commits once its window fills).
 
+**One command for all of task 4** (added later on Dec 10): `python -m
+analysis.run_experiments --data data/pilot --pipeline-ms <Sohan's measured
+median>` trains every fold model and ablation, runs the window-level and
+streaming evaluations, makes the figures, trains `checkpoints/lstm_final.pt`
+and recommends tau/margin; tables for the report land in
+`results/experiments/<timestamp>/summary.md`. Try `--quick` first.
+
 **What's left for you:** task 4 on real data once Sanya's recordings land
 (the commands below work as written), the final checkpoint + recommended
 tau/margin for Sohan, and task 5 (writing).
@@ -218,7 +225,7 @@ playtests Dec 9-10, and the study runs Dec 10-13 with that model.
 ## Working rules
 
 - `git pull` before starting; `python -m pytest -q` must pass before every
-  push (128 tests currently pass, including stream_eval end-to-end tests that
+  push (130 tests currently pass, including stream_eval end-to-end tests that
   call your `fit` once it exists).
 - Small commits, clear messages. Never commit `.venv/`, `logs/`, `results/`,
   `checkpoints/louo/`, or `data/synthetic/`.

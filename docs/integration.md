@@ -38,15 +38,25 @@ hand gaps longer than 0.25 s. The fixed-window MLP waits for a full window
 
 ## Checkpoints
 
-`load_checkpoint` accepts a bare `state_dict` (what `modeling/train.py` saves
-now) and infers LSTM vs MLP, hidden size, layer count, MLP window and the
-number of outputs from the tensor shapes. A metadata checkpoint is better:
+`modeling.train` saves metadata checkpoints (model, window, classes, fps of the
+training recordings, softmax temperature):
+
+```bash
+python -m modeling.train --data data/pilot --model lstm     # -> checkpoints/lstm_final.pt
+```
+
+which is `modeling.train.save_final`, a wrapper around
 
 ```python
 from integration.checkpoints import save_checkpoint
 save_checkpoint("checkpoints/lstm_final.pt", model, model_name="lstm", window=20,
                 classes=GESTURE_CLASSES, fps=15.0)
 ```
+
+`load_checkpoint` also accepts a bare `state_dict` and infers LSTM vs MLP,
+hidden size, layer count, MLP window and the number of outputs from the
+tensor shapes (fps is then unknown). The models' temperature buffer is part of
+the state_dict, so calibrated probabilities reach the commit policy unchanged.
 
 `fps` is the frame rate of the training recordings. Velocity features are
 per-frame differences, so the live bridge drops camera frames to match it.
@@ -68,9 +78,9 @@ The preview window shows the landmarks, a probability bar per class with the
 frame rate. The study harness (`python -m study.run`) works unchanged: start
 the bridge before the gesture conditions.
 
-Choosing `tau` for the study: use the `stream_eval` curve. Pick the highest
-`tau` whose pooled accuracy is still high, then check its FA/min and median
-latency against the 250 ms target.
+Choosing `tau` for the study: `python -m analysis.run_experiments` (below)
+recommends one (fewest simulated crashes/min on the held-out users). Check its
+FA/min and median latency against the 250 ms target before using it.
 
 ## Offline streaming evaluation
 
@@ -93,11 +103,14 @@ For each held-out user:
 - **Idle recordings**: every event is a false activation. FA/min = events ÷
   idle minutes.
 - **Models**: one per fold, loaded from `--checkpoints DIR/{model}_louo_{user}.pt`
-  if present, otherwise trained on the other users. Training uses
-  `modeling.train.fit(records, model_name, window=, epochs=, seed=)` if the
-  modeling track provides it, else a minimal class-weighted loop that mirrors
-  `modeling/train.py`. Each fold is swept over `--taus` × `--margins`, which
-  traces the accuracy-versus-latency curve.
+  if present, otherwise trained on the other users with
+  `modeling.train.fit(records, model_name, window=, epochs=, seed=)`
+  (prefix training for the LSTM, class weights, temperature scaling; see
+  `modeling/train.py`). `_builtin_fit` is only a fallback for a checkout
+  without it. Each fold is swept over `--taus` × `--margins`, which traces the
+  accuracy-versus-latency curve. Ablation models are trained with
+  `python -m modeling.train --louo-out DIR` (`--no-prefix`, `--no-idle`,
+  `--ambiguous-frames N`) and scored with `--checkpoints DIR`.
 - **Threshold baseline**: `thresh` × `window` tuned on the training users only
   (best accuracy with training FA/min ≤ `--max-train-fa`), then applied to the
   held-out user (`threshold*` rows). The whole grid is also scored on held-out
@@ -113,6 +126,22 @@ For each held-out user:
 Output goes to `results/stream_eval/<timestamp>/`: `summary.csv` (pooled),
 `folds.csv` (per fold, for ranges), `clips.jsonl` (every clip's outcome),
 `summary.json` (everything, including confusion matrices).
+
+## All offline experiments in one command
+
+```bash
+python -m analysis.run_experiments --data data/pilot --pipeline-ms <measured>
+python -m analysis.run_experiments --data data/pilot --quick    # smoke test first
+```
+
+QA (`perception.check_recordings`) → per-fold models for `lstm`, `mlp`,
+`lstm_full` (no prefix training) and `lstm_noidle` (4 classes, max-softmax
+rejection) in `checkpoints/louo/<variant>/` → window-level LOUO for each →
+`stream_eval --simulate` (headline: lstm, mlp, tuned threshold; plus one run
+per ablation) → stream figures → `checkpoints/lstm_final.pt` on all users and
+the recommended tau/margin. Results in `results/experiments/<timestamp>/`,
+with `summary.md` holding the tables for the report. Existing fold models are
+reused, so an interrupted run can be restarted (`--retrain` to redo them).
 
 ## Pipeline test with synthetic data
 

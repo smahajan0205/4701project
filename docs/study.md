@@ -8,8 +8,9 @@
   permutations are assigned by participant number (P01 -> order 1, ..., P07 -> order 1
   again). Any block of six consecutive participants puts every condition in every
   position, and after every other condition, exactly twice (tested).
-- **Sessions:** three per participant, each running all conditions. Same order every session, so
-  between-session change reflects learning.
+- **Sessions:** the harness supports up to three per participant, each running all
+  conditions in the same order, so between-session change would reflect learning.
+  **The final study uses one session per participant** (see "Revised plan" below).
 - **Seeds:** seed = 100 + session number. Every participant sees the same course
   in every condition of a session, and a new course each session. Practice runs use seed 999.
 - **Each condition:** 30 s practice (not analyzed), 120 s timed trial, then raw

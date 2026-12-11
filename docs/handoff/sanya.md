@@ -181,7 +181,7 @@ share of your code and text an AI wrote, for the report's AI-use section.
 ## Working rules
 
 - `git pull` before starting; `python -m pytest -q` must pass before every
-  push (128 tests currently pass).
+  push (130 tests currently pass).
 - Small commits, clear messages. Never commit `.venv/`, `logs/`, `results/`,
   `checkpoints/louo/`, or `data/synthetic/`.
 - `python -m integration.synthetic --out data/synthetic` writes fake
