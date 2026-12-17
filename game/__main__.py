@@ -5,6 +5,7 @@
     python -m game --input both                  # gesture + keyboard (for development)
     python -m game --mode timed --duration 120 --seed 3 --participant P01 --condition gesture
     python -m game --input autopilot --autopilot-latency-ms 250
+    python -m game --input gesture --speed 5 --max-speed 5 --action-s 1.5   # slow, long jumps/rolls
 
 Keys: arrows / WASD / space to play, P pause, R restart after game over, Esc quit.
 """
@@ -29,6 +30,12 @@ def main(argv=None):
     p.add_argument("--duration", type=float, default=120.0, help="seconds (timed mode)")
     p.add_argument("--fps", type=int, default=60)
     p.add_argument("--min-confidence", type=float, default=0.0)
+    p.add_argument("--speed", type=float, default=GameConfig.start_speed,
+                   help="starting speed in m/s (lower = more time to react)")
+    p.add_argument("--max-speed", type=float, default=GameConfig.max_speed,
+                   help="speed cap in m/s (set equal to --speed for a constant pace)")
+    p.add_argument("--action-s", type=float, default=GameConfig.jump_s,
+                   help="how long a jump or roll lasts, in seconds")
     p.add_argument("--port", type=int, default=DEFAULT_PORT)
     p.add_argument("--participant", default="dev")
     p.add_argument("--condition", default="")
@@ -45,7 +52,9 @@ def main(argv=None):
 
     opts = AppOptions(
         game=GameConfig(seed=a.seed, fps=a.fps, mode=a.mode, duration_s=a.duration,
-                        min_confidence=a.min_confidence),
+                        min_confidence=a.min_confidence, start_speed=a.speed,
+                        max_speed=max(a.max_speed, a.speed), jump_s=a.action_s,
+                        roll_s=a.action_s),
         input=a.input, port=a.port, participant=a.participant, condition=a.condition,
         autopilot=AutopilotConfig(latency_ms=a.autopilot_latency_ms, accuracy=a.autopilot_accuracy,
                                   fa_per_min=a.autopilot_fa_per_min, seed=a.seed),
